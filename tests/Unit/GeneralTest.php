@@ -1,8 +1,13 @@
 <?php
 
 use Emargareten\EloquentFilters\Exceptions\FilterParameterException;
+use Emargareten\EloquentFilters\Filterable;
 use Emargareten\EloquentFilters\Tests\Models\Comment;
+use Emargareten\EloquentFilters\Tests\Models\HookedPost;
 use Emargareten\EloquentFilters\Tests\Models\Post;
+use Emargareten\EloquentFilters\Tests\Models\ProtectedTypesPost;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
 test('can pass multiple filters as nested array', function () {
     Post::create(['content' => 'Lorem ipsum dolor sit amet.']);
@@ -221,4 +226,102 @@ test('dynamic filter on nested relation model', function () {
     expect(Comment::filter([
         'property' => 'post.comments.post.has-twenty-views',
     ])->count())->toBe(1);
+});
+
+test('can filter a self relation', function () {
+    $post = Post::create();
+    $parent = $post->comments()->create(['body' => 'parent']);
+    $child = $post->comments()->create(['body' => 'child', 'parent_id' => $parent->getKey()]);
+    $grandchild = $post->comments()->create(['body' => 'grandchild', 'parent_id' => $child->getKey()]);
+
+    expect(Comment::filter(['property' => 'replies.body', 'value' => 'child'])->pluck('id')->all())->toBe([$parent->getKey()])
+        ->and(Comment::filter(['property' => 'parent.body', 'value' => 'child'])->pluck('id')->all())->toBe([$grandchild->getKey()])
+        ->and(Comment::filter(['property' => 'replies.replies.body', 'value' => 'grandchild'])->pluck('id')->all())->toBe([$parent->getKey()])
+        ->and(Comment::filter(['property' => 'replies', 'operator' => ['property' => 'body', 'value' => 'child']])->pluck('id')->all())->toBe([$parent->getKey()]);
+});
+
+test('invalid filters throw a filter parameter exception', function (array $filter) {
+    Post::filter($filter)->count();
+})->with([
+    'array for a string' => [['property' => 'content', 'value' => ['a']]],
+    'missing value' => [['property' => 'content', 'operator' => 'contains']],
+    'array for a number' => [['property' => 'views', 'value' => ['a']]],
+    'string for a list' => [['property' => 'content', 'operator' => 'in', 'value' => 'a']],
+    'string for a range' => [['property' => 'views', 'operator' => 'between', 'value' => '1']],
+    'empty range' => [['property' => 'views', 'operator' => 'between', 'value' => []]],
+    'empty date range' => [['property' => 'created_at', 'operator' => 'not-between', 'value' => []]],
+    'nested range' => [['property' => 'views', 'operator' => 'between', 'value' => [[1], [2]]]],
+    'custom filter value' => [['property' => 'has-views', 'operator' => '>=', 'value' => 'many']],
+    'array property' => [['property' => ['content'], 'value' => 'a']],
+    'numeric operator' => [['property' => 'content', 'operator' => 5, 'value' => 'a']],
+    'unknown operator' => [['property' => 'content', 'operator' => 'nope', 'value' => 'a']],
+    'unknown type' => [['property' => 'content', 'operator' => 'nope:equal', 'value' => 'a']],
+    'unknown property' => [['property' => 'nope', 'value' => 'a']],
+    'filter that is not an array' => [['content']],
+    'grouped filter that is not an array' => [[['content']]],
+])->throws(FilterParameterException::class);
+
+test('the message for an invalid value does not reveal the code behind it', function () {
+    try {
+        Post::filter(['property' => 'created_at', 'value' => ['a']]);
+    } catch (FilterParameterException $e) {
+        expect($e->getMessage())->toBe('Invalid filter parameter `$value`: must be of type DateTimeInterface|string, array given')
+            ->and($e->getPrevious())->toBeInstanceOf(TypeError::class);
+
+        return;
+    }
+
+    $this->fail('No exception was thrown.'); // @phpstan-ignore method.notFound
+});
+
+test('type errors inside a custom filter are not hidden', function () {
+    Post::filter(['property' => 'broken'])->count();
+})->throws(TypeError::class, 'strlen');
+
+test('filter types and custom filters may be non public', function () {
+    Post::create(['content' => 'Lorem', 'views' => 100]);
+    Post::create(['content' => 'Ipsum', 'views' => 10]);
+
+    expect(ProtectedTypesPost::filter(['property' => 'content', 'value' => 'Lorem'])->count())->toBe(1)
+        ->and(Post::filter(['property' => 'popular'])->count())->toBe(1);
+});
+
+test('a model without filter types can still use custom filters', function () {
+    $model = new class extends Model
+    {
+        use Filterable;
+
+        protected $table = 'posts';
+
+        public function filterViewed(Builder $query): void
+        {
+            $query->where('views', '>', 0);
+        }
+    };
+
+    Post::create(['views' => 1]);
+    Post::create(['views' => 0]);
+
+    expect($model->newQuery()->filter(['property' => 'viewed'])->count())->toBe(1)
+        ->and(fn () => $model->newQuery()->filter(['property' => 'views', 'value' => 1]))
+        ->toThrow(FilterParameterException::class);
+});
+
+test('filter types can come from an accessor', function () {
+    HookedPost::create(['content' => 'Lorem']);
+    HookedPost::create(['content' => 'Ipsum']);
+
+    expect(HookedPost::filter(['property' => 'content', 'value' => 'Lorem'])->count())->toBe(1);
+});
+
+test('a model can override how filter classes and closures are resolved', function () {
+    HookedPost::create(['content' => 'LOREM', 'views' => 5]);
+    HookedPost::create(['content' => 'other', 'views' => 1]);
+
+    expect(HookedPost::filter(['property' => 'views', 'operator' => 'greater-than', 'value' => 2])->count())->toBe(1)
+        ->and(HookedPost::filter(['property' => 'content', 'operator' => 'shouts', 'value' => 'lorem'])->count())->toBe(1)
+        ->and(fn () => HookedPost::filter(['property' => 'content', 'operator' => 'shouts', 'value' => ['x']]))
+        ->toThrow(FilterParameterException::class)
+        ->and(fn () => HookedPost::filter(['property' => 'content', 'operator' => 'nope:equal', 'value' => 'x']))
+        ->toThrow(FilterParameterException::class);
 });

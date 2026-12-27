@@ -11,7 +11,7 @@ return new class extends Migration
         Schema::create('posts', function (Blueprint $table) {
             $table->id();
             $table->string('content')->nullable();
-            $table->boolean('is_published')->default(false);
+            $table->boolean('is_published')->nullable()->default(false);
             $table->date('published_at')->nullable();
             $table->time('reading_time')->nullable();
             $table->integer('views')->default(0);
@@ -21,6 +21,7 @@ return new class extends Migration
         Schema::create('comments', function (Blueprint $table) {
             $table->id();
             $table->foreignId('post_id')->constrained();
+            $table->foreignId('parent_id')->nullable();
             $table->string('body')->nullable();
             $table->timestamps();
         });

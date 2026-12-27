@@ -2,10 +2,14 @@
 
 namespace Emargareten\EloquentFilters\Filters;
 
+use Emargareten\EloquentFilters\Filters\Concerns\IncludesNulls;
+use Emargareten\EloquentFilters\Filters\Concerns\ReadsRanges;
 use Illuminate\Database\Eloquent\Builder;
 
 class NumberFilter
 {
+    use IncludesNulls, ReadsRanges;
+
     public function exists(Builder $query, string $property): void
     {
         $query->whereNotNull($property);
@@ -23,10 +27,7 @@ class NumberFilter
 
     public function notEqual(Builder $query, string $property, string|int|float $value): void
     {
-        $query->where(fn (Builder $query) => $query
-            ->where($property, '!=', $value)
-            ->orWhereNull($property)
-        );
+        $this->whereOrNull($query, $property, fn (Builder $query) => $query->where($property, '!=', $value));
     }
 
     public function greaterThan(Builder $query, string $property, string|int|float $value): void
@@ -54,10 +55,10 @@ class NumberFilter
      */
     public function between(Builder $query, string $property, iterable $values): void
     {
-        $valuesArray = is_array($values) ? $values : iterator_to_array($values);
+        $values = $this->rangeValues($values);
 
-        if (count($valuesArray) === 1) {
-            $query->where($property, '>=', $valuesArray[0]);
+        if (count($values) === 1) {
+            $query->where($property, '>=', $values[0]);
         } else {
             $query->whereBetween($property, $values);
         }
@@ -68,13 +69,10 @@ class NumberFilter
      */
     public function notBetween(Builder $query, string $property, iterable $values): void
     {
-        $valuesArray = is_array($values) ? $values : iterator_to_array($values);
-
-        if (count($valuesArray) === 1) {
-            $query->where($property, '<', $valuesArray[0]);
-        } else {
-            $query->whereNotBetween($property, $values);
-        }
+        // `self`, so that overriding `between` in a subclass leaves this operator as it is.
+        $this->whereOrNull($query, $property, fn (Builder $query) => $query
+            ->whereNot(fn (Builder $query) => self::between($query, $property, $values))
+        );
     }
 
     /**
@@ -90,6 +88,6 @@ class NumberFilter
      */
     public function notIn(Builder $query, string $property, array $values): void
     {
-        $query->whereNotIn($property, $values);
+        $this->whereOrNull($query, $property, fn (Builder $query) => $query->whereNotIn($property, $values));
     }
 }

@@ -52,3 +52,9 @@ test('boolean:equal with string values', function () {
         ],
     ])->count())->toBe(1);
 });
+
+test('boolean:not-equal includes null values', function () {
+    Post::create(['is_published' => null]);
+
+    expect(Post::filter(['property' => 'is_published', 'operator' => 'not-equal', 'value' => true])->count())->toBe(3);
+});
