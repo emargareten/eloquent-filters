@@ -2,7 +2,7 @@
 
 All notable changes to `eloquent-filters` will be documented in this file.
 
-## Unreleased
+## v0.1.0 - 2026-12-27
 
 The internals were rewritten. The public API did not change, but some filters return different records because of the fixes below.
 
